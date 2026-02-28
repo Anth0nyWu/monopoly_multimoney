@@ -7,9 +7,9 @@ from typing import Dict, Any, List, Optional
 from dataclasses import dataclass
 from datetime import datetime
 
-from .writer_agent import WriterAgent, Article
-from .reviewer_agent import ReviewerAgent, ReviewResult
-from ..utils.logger import get_logger
+from agents.writer_agent import WriterAgent, Article
+from agents.reviewer_agent import ReviewerAgent, ReviewResult
+from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
@@ -50,7 +50,12 @@ class ContentSynchronizer:
         self.mcp_server_url = mcp_server_url
         
         # Initialize agents
-        self.writer_agent = WriterAgent(writer_config, openai_config, mcp_server_url)
+        research_cfg = writer_config.get("writer", {}).get("research", {})
+        mcp_config = {
+            "server_url": mcp_server_url,
+            "enabled": research_cfg.get("enabled", True)
+        }
+        self.writer_agent = WriterAgent(writer_config, openai_config, mcp_config)
         self.reviewer_agent = ReviewerAgent(reviewer_config, openai_config)
         
         # Configuration parameters

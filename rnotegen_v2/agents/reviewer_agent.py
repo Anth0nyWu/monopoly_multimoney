@@ -8,8 +8,8 @@ from typing import Dict, Any, List
 from dataclasses import dataclass
 from openai import AsyncOpenAI
 
-from .writer_agent import Article
-from ..utils.logger import get_logger
+from agents.writer_agent import Article
+from utils.logger import get_logger
 
 logger = get_logger(__name__)
 

@@ -69,3 +69,16 @@ class ConfigLoader:
             "enable_internet_research": self.env_config.get("ENABLE_INTERNET_RESEARCH", "true").lower() == "true",
             "max_research_queries": int(self.env_config.get("MAX_RESEARCH_QUERIES", 5))
         }
+
+    # --- Aliases used by main.py ---
+    def load_writer_config(self) -> Dict[str, Any]:
+        return self.writer_config
+
+    def load_reviewer_config(self) -> Dict[str, Any]:
+        return self.reviewer_config
+
+    def load_openai_config(self) -> Dict[str, Any]:
+        return self.get_openai_config()
+
+    def load_publisher_config(self) -> Dict[str, Any]:
+        return self.get_rednote_config()

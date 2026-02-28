@@ -9,7 +9,7 @@ from typing import List, Dict, Any, Optional
 from dataclasses import dataclass
 from openai import AsyncOpenAI
 
-from ..utils.logger import get_logger
+from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
@@ -107,19 +107,47 @@ class WriterAgent:
             expertise_areas="\n".join(f"- {area}" for area in writer["stance"]["expertise_areas"])
         )
     
-    async def generate_content(self, materials: List[Material], theme: str, context: str = "", feedback: str = None) -> Article:
+    async def generate_content(
+        self,
+        theme: str,
+        requirements: str = "",
+        materials: List = None,
+        target_audience: str = None,
+        content_type: str = "article",
+        min_word_count: int = 800,
+        context: str = "",
+        feedback: str = None
+    ) -> Article:
         """Generate article content."""
         logger.info(f"Generating content for theme: {theme}")
         
+        # Convert string materials to Material objects
+        material_objects: List[Material] = []
+        if materials:
+            for m in materials:
+                if isinstance(m, str):
+                    material_objects.append(Material(title=m, content=m, source="user", type="keyword"))
+                elif isinstance(m, Material):
+                    material_objects.append(m)
+        
+        # Merge requirements and target_audience into context
+        extra_context = context
+        if requirements:
+            extra_context += f"\n写作要求: {requirements}"
+        if target_audience:
+            extra_context += f"\n目标读者: {target_audience}"
+        if min_word_count:
+            extra_context += f"\n最少字数: {min_word_count}"
+        
         try:
             # 1. Analyze materials
-            analysis = await self._analyze_materials(materials)
+            analysis = await self._analyze_materials(material_objects)
             
             # 2. Conduct research using MCP tools
             research_data = await self._conduct_research(theme, analysis.get("keywords", []))
             
             # 3. Generate article
-            article = await self._generate_article(materials, analysis, research_data, theme, context, feedback)
+            article = await self._generate_article(material_objects, analysis, research_data, theme, extra_context, feedback)
             
             return article
             
@@ -164,43 +192,48 @@ class WriterAgent:
         return self._parse_json_response(response.choices[0].message.content)
     
     async def _conduct_research(self, theme: str, keywords: List[str]) -> Dict[str, Any]:
-        """Conduct research using MCP tools."""
-        logger.info(f"Conducting research for theme: {theme}")
-        
+        """Conduct research using MCP tools. Skips gracefully if MCP is disabled or unavailable."""
         research_data = {
             "search_results": [],
             "fact_check_results": {}
         }
-        
-        async with MCPClient(self.mcp_config["server_url"]) as mcp_client:
-            # Web search for additional information
-            search_queries = [theme] + keywords[:3]  # Limit queries
-            
-            for query in search_queries:
-                try:
-                    search_result = await mcp_client.call_tool("web_search", {
-                        "query": query,
-                        "max_results": 3
-                    })
-                    
-                    if "error" not in search_result:
-                        research_data["search_results"].extend(search_result)
-                except Exception as e:
-                    logger.error(f"Search failed for query '{query}': {e}")
-            
-            # Fact checking for key claims
-            if research_data["search_results"]:
-                key_claims = [result.get("content", "")[:200] for result in research_data["search_results"][:5]]
-                try:
-                    fact_check_result = await mcp_client.call_tool("fact_check", {
-                        "claims": key_claims
-                    })
-                    
-                    if "error" not in fact_check_result:
-                        research_data["fact_check_results"] = fact_check_result
-                except Exception as e:
-                    logger.error(f"Fact checking failed: {e}")
-        
+
+        # Skip MCP if disabled in config
+        if not self.mcp_config.get("enabled", True):
+            logger.info("MCP research disabled, skipping.")
+            return research_data
+
+        logger.info(f"Conducting research via MCP for theme: {theme}")
+        try:
+            async with MCPClient(self.mcp_config["server_url"]) as mcp_client:
+                # Web search for additional information
+                search_queries = [theme] + keywords[:3]  # Limit queries
+
+                for query in search_queries:
+                    try:
+                        search_result = await mcp_client.call_tool("web_search", {
+                            "query": query,
+                            "max_results": 3
+                        })
+                        if "error" not in search_result:
+                            research_data["search_results"].extend(search_result)
+                    except Exception as e:
+                        logger.error(f"Search failed for query '{query}': {e}")
+
+                # Fact checking for key claims
+                if research_data["search_results"]:
+                    key_claims = [result.get("content", "")[:200] for result in research_data["search_results"][:5]]
+                    try:
+                        fact_check_result = await mcp_client.call_tool("fact_check", {
+                            "claims": key_claims
+                        })
+                        if "error" not in fact_check_result:
+                            research_data["fact_check_results"] = fact_check_result
+                    except Exception as e:
+                        logger.error(f"Fact checking failed: {e}")
+        except Exception as e:
+            logger.warning(f"MCP research failed, continuing without it: {e}")
+
         return research_data
     
     async def _generate_article(self, materials: List[Material], analysis: Dict[str, Any], 

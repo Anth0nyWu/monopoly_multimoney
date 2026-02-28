@@ -62,7 +62,9 @@ rnotegen_v2/
 ### 2. 安装依赖
 ```bash
 cd rnotegen_v2
-pip install -r requirements.txt
+python -m venv venv_rednote
+.\venv_rednote\Scripts\pip install -r requirements.txt
+
 ```
 
 ### 3. 配置环境变量

@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime
 import aiohttp
 
-from ..agents.writer_agent import Article
-from ..utils.logger import get_logger
+from agents.writer_agent import Article
+from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
