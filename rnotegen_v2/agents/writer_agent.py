@@ -33,6 +33,7 @@ class Article:
     summary: str
     word_count: int
     sources: List[str]
+    images: List[str] = None  # Optional image paths for XHS publishing
 
 
 class MCPClient:

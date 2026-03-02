@@ -3,12 +3,15 @@ RedNote (Xiaohongshu) Publisher for content publishing.
 """
 
 import json
+import os
 import time
+import asyncio
 import hashlib
 from typing import Dict, Any, List, Optional
 from dataclasses import dataclass
 from datetime import datetime
 import aiohttp
+from fastmcp import Client as MCPClient
 
 from agents.writer_agent import Article
 from utils.logger import get_logger
@@ -51,9 +54,11 @@ class RedNotePublisher:
         self.access_token = self.api_config.get("access_token")
         
         # Publishing constraints
-        self.max_title_length = 20
+        self.max_title_length = 50
         self.max_content_length = 1000
         self.max_hashtags = 10
+        self.xhs_mcp_url = self.api_config.get("xhs_mcp_url", "http://localhost:8000")
+        self.default_images = self.api_config.get("default_images", [])
         
         logger.info("RedNote Publisher initialized")
     
@@ -121,9 +126,9 @@ class RedNotePublisher:
         if len(article.title) > self.max_title_length:
             errors.append(f"Title too long: {len(article.title)} > {self.max_title_length}")
         
-        # Check content length
+        # Check content length (will be auto-truncated in formatting, just warn)
         if len(article.content) > self.max_content_length:
-            errors.append(f"Content too long: {len(article.content)} > {self.max_content_length}")
+            logger.warning(f"Content will be truncated: {len(article.content)} > {self.max_content_length}")
         
         # Check hashtags count
         if len(article.hashtags) > self.max_hashtags:
@@ -163,13 +168,31 @@ class RedNotePublisher:
         # Format hashtags for RedNote
         hashtag_text = " ".join([f"#{tag}" for tag in hashtags])
         
-        # Combine content with hashtags
+        # Combine content with hashtags (for local storage/display only)
         full_content = f"{content}\n\n{hashtag_text}"
-        
+        # For API: send content only (topics sent separately via 'topics' param)
+        api_content = content
+
+        # Resolve images: article.images > default_images
+        images = article.images if article.images else self.default_images
+        # Resolve relative paths against project root (parent of this file's directory)
+        project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        def resolve_image(p: str) -> str:
+            if os.path.isabs(p):
+                return p
+            # Try relative to project root first, then CWD
+            abs_p = os.path.join(project_root, p)
+            return abs_p if os.path.isfile(abs_p) else os.path.abspath(p)
+        resolved_images = [resolve_image(p) for p in images]
+        valid_images = [p for p in resolved_images if os.path.isfile(p)]
+        if not valid_images and images:
+            logger.warning(f"No valid image files found from: {images} (resolved: {resolved_images})")
+
         return {
             "title": title,
-            "content": full_content,
+            "content": api_content,
             "hashtags": hashtags,
+            "images": valid_images,
             "summary": article.summary,
             "word_count": len(full_content),
             "original_word_count": article.word_count
@@ -204,34 +227,81 @@ class RedNotePublisher:
         return auto_tags
     
     async def _publish_to_api(self, formatted_content: Dict[str, Any], config: PublishConfig) -> Dict[str, Any]:
-        """Publish content to RedNote API (mock implementation)."""
-        # This is a mock implementation since we don't have real RedNote API credentials
-        # In a real implementation, this would make actual API calls
-        
-        logger.info("Publishing to RedNote API (mock implementation)")
-        
-        # Simulate API delay
-        await asyncio.sleep(1)
-        
-        # Mock API response
-        if self.app_id and self.app_secret:
-            # Simulate successful API call
-            post_id = self._generate_post_id(formatted_content)
-            return {
-                "success": True,
-                "post_id": post_id,
-                "post_url": f"https://www.xiaohongshu.com/explore/{post_id}",
-                "message": "Content published successfully",
-                "platform": "rednote",
-                "published_content": formatted_content
-            }
-        else:
-            # Simulate API configuration error
+        """Publish content to XHS via xhs-toolkit MCP server."""
+        logger.info(f"Publishing to XHS via xhs-toolkit MCP server at {self.xhs_mcp_url}")
+
+        try:
+            sse_url = self.xhs_mcp_url.rstrip("/") + "/sse"
+            async with MCPClient(sse_url) as client:
+                # Call smart_publish_note
+                result_contents = await client.call_tool("smart_publish_note", {
+                    "title": formatted_content["title"],
+                    "content": formatted_content["content"],
+                    "topics": formatted_content["hashtags"],
+                    "images": formatted_content.get("images", [])
+                })
+
+                # Parse response — fastmcp returns CallToolResult with .content list
+                raw_text = result_contents.content[0].text if result_contents.content else "{}"
+                try:
+                    result = json.loads(raw_text)
+                except (json.JSONDecodeError, AttributeError):
+                    result = {"raw": raw_text}
+
+                logger.info(f"smart_publish_note result: {result}")
+
+                # Check if async task or direct result
+                task_id = result.get("task_id")
+                if task_id:
+                    # Poll until done
+                    logger.info(f"Task submitted, polling status for task_id: {task_id}")
+                    for _ in range(40):  # up to 120s
+                        await asyncio.sleep(3)
+                        status_contents = await client.call_tool("check_task_status", {"task_id": task_id})
+                        status_text = status_contents.content[0].text if status_contents.content else "{}"
+                        try:
+                            status_data = json.loads(status_text)
+                        except (json.JSONDecodeError, AttributeError):
+                            status_data = {}
+                        status = status_data.get("status", "")
+                        logger.info(f"Task {task_id} status: {status}")
+                        if status in ("completed", "success", "done"):
+                            break
+                        if status in ("failed", "error"):
+                            logger.error(f"Task {task_id} failed. Full response: {status_data}")
+                            err = status_data.get("error") or status_data.get("message") or str(status_data)
+                            return {"success": False, "error": f"Publish task failed: {err}"}
+                    else:
+                        return {"success": False, "error": "Publish task timed out after 120s"}
+
+                    # Fetch final result
+                    final_contents = await client.call_tool("get_task_result", {"task_id": task_id})
+                    final_text = final_contents.content[0].text if final_contents.content else "{}"
+                    try:
+                        result = json.loads(final_text)
+                    except (json.JSONDecodeError, AttributeError):
+                        result = {}
+
+                # Extract post_id / post_url
+                post_id = result.get("post_id") or result.get("note_id") or task_id or "unknown"
+                post_url = result.get("post_url") or result.get("url") or f"https://www.xiaohongshu.com/explore/{post_id}"
+                success = result.get("success", True) if isinstance(result.get("success"), bool) else True
+
+                if not success:
+                    return {"success": False, "error": result.get("error", result.get("message", "Publish failed"))}
+
+                logger.info(f"Published successfully: {post_url}")
+                return {"success": True, "post_id": post_id, "post_url": post_url}
+
+        except ConnectionRefusedError:
             return {
                 "success": False,
-                "error": "Missing API credentials (app_id or app_secret)",
-                "message": "Please configure RedNote API credentials"
+                "error": f"Cannot connect to xhs-toolkit MCP server at {self.xhs_mcp_url}. "
+                         "Start it first: run start_xhs_server.bat"
             }
+        except Exception as e:
+            logger.error(f"Error publishing via xhs-toolkit MCP: {e}")
+            return {"success": False, "error": str(e)}
     
     def _generate_post_id(self, content: Dict[str, Any]) -> str:
         """Generate a mock post ID based on content."""
@@ -285,7 +355,3 @@ class RedNotePublisher:
         logger.info(f"Batch publishing completed: {successful_count}/{len(articles)} successful")
         
         return results
-
-
-# Import asyncio for async operations
-import asyncio

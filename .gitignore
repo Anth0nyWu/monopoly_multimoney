@@ -213,3 +213,10 @@ __marimo__/
 .vscode/
 *output*/
 *backup*/
+
+# xhs-toolkit submodule sensitive files
+rnotegen_v2/xhs-toolkit/venv_xhstool/
+rnotegen_v2/xhs-toolkit/.env
+rnotegen_v2/xhs-toolkit/xhs_cookies.json
+rnotegen_v2/xhs-toolkit/data/
+*.jpg

@@ -255,10 +255,10 @@ def main():
     parser.add_argument("--themes", type=str, nargs="+", help="Multiple themes for batch generation")
     parser.add_argument("--requirements", type=str, default="", help="Content requirements")
     parser.add_argument("--materials", type=str, nargs="*", default=[], help="Reference materials")
-    parser.add_argument("--publish", action="store_true", help="Publish generated content")
-    parser.add_argument("--draft", action="store_true", default=True, help="Publish as draft")
+    parser.add_argument("--publish", action="store_true", help="Publish generated content (omit to generate only)")
     
     args = parser.parse_args()
+    draft_mode = not args.publish
     
     cli = ColumnistAgentCLI()
     
@@ -274,7 +274,7 @@ def main():
                     requirements=args.requirements,
                     materials=args.materials,
                     publish=args.publish,
-                    draft_mode=args.draft
+                    draft_mode=draft_mode
                 )
                 cli.print_content_result(result)
             
@@ -288,7 +288,7 @@ def main():
                     requirements=args.requirements,
                     materials=args.materials,
                     publish=args.publish,
-                    draft_mode=args.draft
+                    draft_mode=draft_mode
                 )
                 
                 print(f"\n📊 批量生成完成 - 共 {len(results)} 篇内容")

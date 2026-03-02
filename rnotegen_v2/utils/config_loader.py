@@ -81,4 +81,14 @@ class ConfigLoader:
         return self.get_openai_config()
 
     def load_publisher_config(self) -> Dict[str, Any]:
-        return self.get_rednote_config()
+        publisher_yaml = self.writer_config.get("publisher", {})
+        rednote_env = self.get_rednote_config()
+        # Merge: YAML publisher section + env-based rednote config
+        return {
+            **rednote_env,
+            "rednote": {
+                **rednote_env,
+                "xhs_mcp_url": publisher_yaml.get("xhs_mcp_url", "http://localhost:8000"),
+                "default_images": publisher_yaml.get("default_images", []),
+            }
+        }
