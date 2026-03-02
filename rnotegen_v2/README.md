@@ -15,41 +15,58 @@
 ### 技术架构
 - **Agent Framework**: OpenAI SDK (AsyncOpenAI)
 - **工具协议**: MCP (Model Context Protocol) with SSE
-- **Web服务**: Flask-based MCP Server
 - **配置管理**: YAML + 环境变量
-- **发布集成**: 小红书 API 集成
+- **发布集成**: xhs-toolkit Selenium 浏览器自动化（子模块）
+
+## ⚡ 快速开始（已验证可用流程）
+
+```powershell
+# 1. 在独立 PowerShell 窗口后台启动 MCP server（每次使用前运行一次）
+$job = Start-Job -ScriptBlock {
+    Set-Location D:\monopoly\monopoly_multimoney\rnotegen_v2\xhs-toolkit
+    .\venv_xhstool\Scripts\python xhs_toolkit.py server start 2>&1
+}
+# 等待 server 就绪
+Start-Sleep 8; Get-NetTCPConnection -LocalPort 8000 -ErrorAction SilentlyContinue
+
+# 2. 运行发布 pipeline（在 rnotegen_v2 目录）
+Set-Location D:\monopoly\monopoly_multimoney\rnotegen_v2
+$env:NO_PROXY = "model-service.aihub.intel.com"   # 如用公司内网 API 必须设置
+.\venv_rednote\Scripts\python main.py generate --theme "你的主题" --publish
+```
+
+> 两个组件使用**不同的虚拟环境**：`rnotegen_v2` → `venv_rednote`，`xhs-toolkit` → `venv_xhstool`。
 
 ## 📁 项目结构
 
 ```
 rnotegen_v2/
 ├── README.md                  # 项目文档
+├── PLAN.md                    # 改进计划
 ├── requirements.txt           # 依赖包列表
-├── main.py                   # 主入口程序
-├── synchronizer.py           # 内容同步控制器
-├── config/                   # 配置文件目录
-│   ├── .env.example         # 环境变量示例
-│   ├── writer_config.yaml   # 写手代理配置
-│   └── reviewer_config.yaml # 评审代理配置
-├── agents/                   # 代理程序目录
-│   ├── __init__.py
-│   ├── writer_agent.py      # 写手代理
-│   └── reviewer_agent.py    # 评审代理
-├── mcp_server/              # MCP服务器
-│   ├── __init__.py
-│   ├── server.py           # Flask SSE服务器
-│   ├── web_search.py       # 网络搜索工具
-│   └── fact_check.py       # 事实核查工具
-├── publisher/               # 发布模块
-│   ├── __init__.py
-│   └── rednote.py          # 小红书发布器
-├── utils/                   # 工具函数
-│   ├── __init__.py
-│   ├── config_loader.py    # 配置加载器
-│   └── logger.py           # 日志工具
-└── examples/                # 使用示例
-    ├── __init__.py
-    └── example_usage.py     # 示例代码
+├── main.py                    # 主入口程序
+├── synchronizer.py            # 内容同步控制器
+├── start_xhs_server.bat       # 一键启动 xhs-toolkit MCP server（Windows）
+├── config/                    # 配置文件目录
+│   ├── .env                   # 环境变量（不入库）
+│   ├── writer_config.yaml     # 写手代理 + publisher 配置
+│   └── reviewer_config.yaml   # 评审代理配置
+├── agents/                    # 代理程序目录
+│   ├── writer_agent.py        # 写手代理
+│   └── reviewer_agent.py      # 评审代理
+├── mcp_server/                # 内容生成 MCP 服务器（可选，网络搜索用）
+├── publisher/
+│   └── rednote.py             # 小红书发布器（通过 xhs-toolkit MCP 实现）
+├── assets/
+│   ├── placeholder.jpg        # 发布占位图（需手动生成，见下文）
+│   └── generate_placeholder.py
+├── utils/
+├── venv_rednote/              # rnotegen_v2 独立 venv（不入库）
+└── xhs-toolkit/               # git submodule：小红书浏览器自动化发布
+    ├── venv_xhstool/          # xhs-toolkit 独立 venv（不入库）
+    ├── .env                   # xhs-toolkit 配置（不入库）
+    ├── xhs_cookies.json       # 登录 Cookie（不入库）
+    └── xhs_toolkit.py
 ```
 
 ## 🛠️ 安装配置
@@ -57,65 +74,160 @@ rnotegen_v2/
 ### 1. 环境要求
 - Python 3.8+
 - OpenAI API 访问权限
-- 网络连接（用于搜索和事实核查）
+- Google Chrome（用于小红书自动发布）
+- ChromeDriver（版本须与 Chrome 完全一致）
 
-### 2. 安装依赖
-```bash
+---
+
+### 2. 安装 rnotegen_v2 依赖
+```powershell
 cd rnotegen_v2
 python -m venv venv_rednote
 .\venv_rednote\Scripts\pip install -r requirements.txt
-
 ```
 
-### 3. 配置环境变量
-复制 `.env.example` 到 `.env` 并配置：
-
-```bash
-cp config/.env.example config/.env
-```
-
-编辑 `.env` 文件：
+### 3. 配置 rnotegen_v2 环境变量
+创建 `config/.env`：
 ```env
-# OpenAI API 配置
-OPENAI_API_KEY=your_openai_api_key_here
+# OpenAI API
+OPENAI_API_KEY=your_api_key
 OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-4o
+OPENAI_TEMPERATURE=0.4
 
-# 小红书 API 配置 (可选)
-REDNOTE_APP_ID=your_app_id
-REDNOTE_APP_SECRET=your_app_secret
-REDNOTE_ACCESS_TOKEN=your_access_token
+# 发布质量门槛
+CONTENT_QUALITY_THRESHOLD=7.0
+
+# 日志
+LOG_FILE=logs/columnist_agent_v2.log
 ```
 
-### 4. 启动 MCP 服务器
-```bash
-# 在一个终端窗口中启动 MCP 服务器
-python -m mcp_server.server
+> 如使用公司代理 API，需在运行命令前设置 `$env:NO_PROXY="your-api-host"`
+
+### 4. 生成占位图
+小红书发布必须附图，先用占位图：
+```powershell
+.\venv_rednote\Scripts\pip install Pillow
+.\venv_rednote\Scripts\python assets\generate_placeholder.py
+# 生成 assets/placeholder.jpg
 ```
 
-服务器将在 `http://localhost:5000` 启动。
+---
+
+### 5. 配置 xhs-toolkit（小红书自动发布）
+
+xhs-toolkit 作为 git submodule 内嵌在 `xhs-toolkit/` 目录，使用**独立 venv `venv_xhstool`** 和独立进程运行。
+
+#### 5.1 初始化 submodule
+```powershell
+git submodule update --init
+```
+
+#### 5.2 创建 venv 并安装依赖
+```powershell
+cd xhs-toolkit
+python -m venv venv_xhstool
+.\venv_xhstool\Scripts\pip install -r requirements.txt webdriver-manager
+cd ..
+```
+
+#### 5.3 安装 Chrome 和 ChromeDriver
+- 同版本下载页面：https://googlechromelabs.github.io/chrome-for-testing/
+- 解压 ChromeDriver 到本地目录，记录路径备用
+
+#### 5.4 配置 xhs-toolkit/.env
+```env
+# Chrome 可执行文件路径
+CHROME_PATH=D:\path\to\chrome-win64\chrome.exe
+
+# ChromeDriver 路径（留空则由 webdriver-manager 自动下载匹配版本）
+WEBDRIVER_CHROME_DRIVER=D:\path\to\chromedriver.exe
+
+# MCP server 端口
+SERVER_HOST=0.0.0.0
+SERVER_PORT=8000
+
+# Cookie 文件
+COOKIES_FILE=xhs_cookies.json
+
+# 首次登录时用 false（显示浏览器界面），保存 Cookie 后改 true
+HEADLESS=false
+
+ENABLE_REMOTE_BROWSER=false
+LOG_LEVEL=INFO
+LOG_FILE=xhs_toolkit.log
+```
+
+验证配置：
+```powershell
+cd xhs-toolkit
+.\venv_xhstool\Scripts\python xhs_toolkit.py status
+# 应看到: 🔧 配置状态: ✅ 正常
+```
+
+#### 5.5 首次登录获取 Cookie（仅需一次）
+```powershell
+cd xhs-toolkit
+.\venv_xhstool\Scripts\python xhs_toolkit.py cookie save
+```
+
+1. Chrome 弹出 → 手动登录小红书创作者中心
+2. 确认能正常访问后，回到终端按 **Enter** 保存
+3. 验证：`.\venv_xhstool\Scripts\python xhs_toolkit.py status` → `🍪 Cookies状态: ✅`
+4. 将 `xhs-toolkit/.env` 中 `HEADLESS=false` 改为 `HEADLESS=true`
+
+#### 5.6 启动 MCP Server
+
+每次使用发布功能前，需先在后台启动 xhs-toolkit MCP server（监听 `http://localhost:8000`）。
+
+**PowerShell（推荐）**：
+```powershell
+# 后台启动（不阻塞当前窗口）
+$job = Start-Job -ScriptBlock {
+    Set-Location D:\monopoly\monopoly_multimoney\rnotegen_v2\xhs-toolkit
+    .\venv_xhstool\Scripts\python xhs_toolkit.py server start 2>&1
+}
+Start-Sleep 8
+Get-NetTCPConnection -LocalPort 8000 -ErrorAction SilentlyContinue
+# 输出 State=Listen 说明 server 已就绪
+```
+
+**Windows 批处理**：
+```powershell
+# 新开一个 cmd 窗口运行（会阻塞该窗口）
+.\start_xhs_server.bat
+```
+
+> ⚠️ 注意：不能用 `cd xhs-toolkit; .\venv_xhstool\Scripts\python xhs_toolkit.py server start` 直接运行，因为 Python 日志输出到 stderr，PowerShell 会误报 `NativeCommandError`。请使用 `Start-Job` 或 `start_xhs_server.bat`。
 
 ## 📖 使用指南
 
 ### 命令行接口
 
 #### 生成单篇内容
-```bash
-python main.py generate --theme "人工智能在日常生活中的应用" \
-  --requirements "写一篇适合小红书的科普文章，语言轻松有趣" \
+```powershell
+.\venv_rednote\Scripts\python main.py generate `
+  --theme "人工智能在日常生活中的应用" `
+  --requirements "写一篇适合小红书的科普文章，语言轻松有趣" `
   --materials "AI助手" "智能家居" "AI医疗应用"
 ```
 
+#### 生成并发布（需先启动 MCP server）
+```powershell
+.\venv_rednote\Scripts\python main.py generate --theme "极简主义生活" --publish
+```
+
 #### 批量生成内容
-```bash
-python main.py batch --themes "Python编程技巧" "数据科学入门" "机器学习实战" \
-  --requirements "技术分享类文章" \
-  --publish --draft
+```powershell
+.\venv_rednote\Scripts\python main.py batch `
+  --themes "Python编程技巧" "数据科学入门" "机器学习实战" `
+  --requirements "技术分享类文章" `
+  --publish
 ```
 
 #### 检查系统状态
-```bash
-python main.py status
+```powershell
+.\venv_rednote\Scripts\python main.py status
 ```
 
 ### 编程接口
@@ -239,11 +351,40 @@ graph TD
 
 ## 📤 发布集成
 
-### 小红书发布器
-- **平台**: 小红书 (RedNote/Xiaohongshu)
-- **功能**: 自动格式化、标签生成、批量发布
-- **模式**: 草稿模式 / 正式发布
-- **限制**: 标题≤20字，内容≤1000字，标签≤10个
+### 小红书发布器（通过 xhs-toolkit 浏览器自动化）
+- **发布方式**: xhs-toolkit MCP server（Selenium 浏览器自动化，非官方 API）
+- **功能**: 自动格式化、话题标签生成、图文 / 视频发布
+- **模式**: 草稿模式（`--draft`）/ 正式发布（`--publish`）
+- **限制**: 标题 ≤ 50 字，内容 ≤ 1000 字（超出自动截断），话题标签 ≤ 10 个
+- **图片**: 必须附图，默认使用 `assets/placeholder.jpg`
+
+### 发布流程
+
+```
+LLM 生成文章 → 评审打分（默认阈值 7.0）
+    → publisher 调用 xhs-toolkit MCP（localhost:8000）
+    → Selenium 打开 Chrome（无头模式）
+    → 直接导航至 https://creator.xiaohongshu.com/publish/publish?from=menu&target=image
+    → 上传图片 → 填写标题/内容/话题标签 → 点击发布
+```
+
+> **关键实现说明**：通过 URL `target` 参数（`image` / `video` / `article`）直接指定发布模式，避免了页面 tab 查找的不稳定问题。
+
+### 发布命令
+```powershell
+# 正式发布（需先启动 MCP server，见上文 5.6）
+.\venv_rednote\Scripts\python main.py generate --theme "极简主义生活" --publish
+
+# 带额外要求和素材
+.\venv_rednote\Scripts\python main.py generate `
+  --theme "极简主义生活" `
+  --requirements "小红书风格，轻松治愈" `
+  --materials "整理衣橱" "减少购物" `
+  --publish
+
+# 仅生成不发布（草稿模式，不需要 xhs-toolkit）
+.\venv_rednote\Scripts\python main.py generate --theme "极简主义生活" --draft
+```
 
 ## 🔍 日志和监控
 
@@ -274,86 +415,78 @@ asyncio.run(example_single_generation())
 "
 ```
 
-### 测试checklist
-- [ ] 环境变量配置正确
-- [ ] MCP服务器正常启动
-- [ ] OpenAI API连接正常
-- [ ] 写手代理内容生成正常
-- [ ] 评审代理评分正常
-- [ ] 发布器格式化正常
+### 测试 checklist
+- [ ] `config/.env` 配置正确（API key / base URL）
+- [ ] `.\venv_rednote\Scripts\python main.py status` 输出正常
+- [ ] `xhs-toolkit/.env` 的 `CHROME_PATH` 和 `WEBDRIVER_CHROME_DRIVER` 路径正确
+- [ ] Cookie 已保存：`.\venv_xhstool\Scripts\python xhs_toolkit.py status` → `🍪 ✅`
+- [ ] `HEADLESS=true` 已设置
+- [ ] MCP server 已通过 `Start-Job` 后台启动，端口 8000 处于 `Listen` 状态
+- [ ] `assets/placeholder.jpg` 存在
+- [ ] `.\venv_rednote\Scripts\python main.py generate --theme "测试主题" --publish` 成功发布
 
 ## 🚧 故障排除
 
 ### 常见问题
 
 #### 1. OpenAI API 连接失败
-```bash
-# 检查API密钥和网络
-curl -H "Authorization: Bearer $OPENAI_API_KEY" \
-     https://api.openai.com/v1/models
+```powershell
+# 如使用公司内网代理 API，需设置 NO_PROXY
+$env:NO_PROXY = "model-service.aihub.intel.com"   # 替换为实际 API host
+
+# 测试连接
+.\venv_rednote\Scripts\python -c "from openai import OpenAI; print(OpenAI().models.list())"
 ```
 
-#### 2. MCP服务器无法启动
-```bash
-# 检查端口占用
-netstat -an | grep 5000
+#### 2. MCP server 启动失败（端口 8000）
+```powershell
+# 检查端口是否已占用
+Get-NetTCPConnection -LocalPort 8000 -ErrorAction SilentlyContinue
 
-# 重启MCP服务器
-python -m mcp_server.server
+# 清除旧进程再重启
+Get-NetTCPConnection -LocalPort 8000 -ErrorAction SilentlyContinue |
+  ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+Start-Sleep 2
+
+# 重新用 Start-Job 后台启动
+$job = Start-Job -ScriptBlock {
+    Set-Location D:\monopoly\monopoly_multimoney\rnotegen_v2\xhs-toolkit
+    .\venv_xhstool\Scripts\python xhs_toolkit.py server start 2>&1
+}
+Start-Sleep 8; Get-NetTCPConnection -LocalPort 8000 -ErrorAction SilentlyContinue
 ```
 
-#### 3. 配置文件加载失败
-```bash
-# 检查YAML语法
-python -c "import yaml; yaml.safe_load(open('config/writer_config.yaml'))"
+> ⚠️ 不要用 `cd xhs-toolkit; .\venv_xhstool\Scripts\python xhs_toolkit.py server start` 直接运行，PowerShell 会把 Python stderr 日志误判为 `NativeCommandError` 并提前退出。
+
+#### 3. 发布失败：无法找到内容输入框
+已通过 URL `target` 参数修复（`client.py` 中 `_publish_note_process`）。如仍出现，检查：
+- Cookie 是否过期：`.\venv_xhstool\Scripts\python xhs_toolkit.py status`
+- 将 `HEADLESS=true` 改为 `HEADLESS=false` 临时开启可见浏览器排查 DOM 结构变化
+
+#### 4. Cookie 失效（发布失败 / 页面显示"遇到问题"）
+```powershell
+cd xhs-toolkit
+# 设置 HEADLESS=false 后重新登录获取 Cookie
+.\venv_xhstool\Scripts\python xhs_toolkit.py cookie save
+# 保存后改回 HEADLESS=true
 ```
 
-#### 4. 内容生成质量低
-- 检查 `quality_threshold` 设置
-- 调整写手代理 `temperature` 参数
-- 增加更多相关素材
-- 优化评审标准权重
+#### 5. ChromeDriver 版本不匹配
+```
+SessionNotCreatedException: This version of ChromeDriver only supports Chrome version XX
+```
+解决：访问 https://googlechromelabs.github.io/chrome-for-testing/ 下载与 Chrome 版本完全一致的 ChromeDriver，更新 `xhs-toolkit/.env` 中的 `WEBDRIVER_CHROME_DRIVER` 路径。
 
-## 🔮 扩展开发
+#### 6. 配置文件加载失败
+```powershell
+.\venv_rednote\Scripts\python -c "import yaml; yaml.safe_load(open('config/writer_config.yaml'))"
+```
 
-### 添加新的MCP工具
-1. 在 `mcp_server/` 目录创建新工具文件
-2. 实现工具类，继承基础接口
-3. 在 `server.py` 中注册新工具
-4. 更新工具调用逻辑
+#### 7. 内容生成质量低
+- 检查 `CONTENT_QUALITY_THRESHOLD` 设置（默认 7.0）
+- 调整 `config/writer_config.yaml` 中的 `temperature` 参数
+- 增加更多相关素材（`--materials`）
 
-### 支持新的发布平台
-1. 在 `publisher/` 目录创建新平台文件
-2. 实现发布器类，遵循统一接口
-3. 添加平台特定的格式化逻辑
-4. 更新主程序集成代码
-
-### 定制代理行为
-1. 修改 `config/` 目录中的YAML配置
-2. 调整系统提示词和参数
-3. 添加新的评估维度
-4. 优化生成和评审逻辑
-
-## 📄 许可证
-
-MIT License - 请查看 LICENSE 文件了解详细信息。
-
-## 🤝 贡献指南
-
-欢迎提交 Issue 和 Pull Request！
-
-1. Fork 项目仓库
-2. 创建特性分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交更改 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 创建 Pull Request
-
-## 📞 支持联系
-
-如有问题或建议，请：
-- 提交 GitHub Issue
-- 发送邮件到开发团队
-- 加入项目讨论群
 
 ---
 
