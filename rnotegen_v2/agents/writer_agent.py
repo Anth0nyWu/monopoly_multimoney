@@ -79,8 +79,10 @@ class MCPClient:
 class WriterAgent:
     """Writer Agent for content generation."""
     
-    def __init__(self, config: Dict[str, Any], openai_config: Dict[str, str], mcp_config: Dict[str, str]):
+    def __init__(self, config: Dict[str, Any], openai_config: Dict[str, str], mcp_config: Dict[str, str],
+                 platform_config: Dict[str, Any] = None):
         self.config = config
+        self.platform_config = platform_config or {}
         self.openai_client = AsyncOpenAI(
             api_key=openai_config["api_key"],
             base_url=openai_config["base_url"]
@@ -100,13 +102,20 @@ class WriterAgent:
         """Build system prompt from configuration."""
         writer = self.config["writer"]
         
-        return writer["system_prompt"].format(
+        base_prompt = writer["system_prompt"].format(
             name=writer["name"],
             persona=writer["persona"],
             core_values="\n".join(f"- {value}" for value in writer["stance"]["core_values"]),
             writing_style="\n".join(f"- {style}" for style in writer["stance"]["writing_style"]),
             expertise_areas="\n".join(f"- {area}" for area in writer["stance"]["expertise_areas"])
         )
+        
+        # Append platform-specific instructions if available
+        platform_prompt = self.platform_config.get("platform_prompt", "")
+        if platform_prompt:
+            base_prompt = base_prompt.rstrip() + "\n\n" + platform_prompt.strip()
+        
+        return base_prompt
     
     async def generate_content(
         self,
@@ -241,6 +250,18 @@ class WriterAgent:
                                research_data: Dict[str, Any], theme: str, context: str, feedback: str = None) -> Article:
         """Generate the final article."""
         
+        # Build content requirements from platform config or use defaults
+        default_requirements = [
+            "字数控制在1000-2000字",
+            "体现我的独特观点和立场",
+            "基于事实进行分析",
+            "适合小红书平台的阅读习惯",
+            "结尾要有提问式互动",
+            "包含5-8个相关话题标签",
+        ]
+        requirements_list = self.platform_config.get("content_requirements", default_requirements)
+        content_requirements = "\n".join(f"{i+1}. {r}" for i, r in enumerate(requirements_list))
+
         # Build content generation prompt
         content_prompt = f"""
         请基于以下信息生成一篇专栏文章：
@@ -257,12 +278,7 @@ class WriterAgent:
         {'反馈意见: ' + feedback if feedback else ''}
         
         文章要求：
-        1. 字数控制在1000-2000字
-        2. 体现我的独特观点和立场
-        3. 基于事实进行分析
-        4. 适合小红书平台的阅读习惯
-        5. 结尾要有提问式互动
-        6. 包含5-8个相关话题标签
+        {content_requirements}
         
         请返回JSON格式，包含以下字段：
         - title: 文章标题

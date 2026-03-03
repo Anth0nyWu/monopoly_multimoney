@@ -1,4 +1,4 @@
-# rnotegen_v2 改进计划
+﻿# rnotegen_v2 改进计划
 
 ## 背景
 
@@ -6,7 +6,11 @@
 
 ---
 
-## 1. 素材输入增强（materials 太弱）
+## 🔵 进行中 / 待开发
+
+---
+
+## 1. 素材输入增强（materials 太弱）`[PLAN]`
 
 **现状**：`materials` 参数仅接受关键词字符串，经过 `_analyze_materials` 后能提取的信息非常有限。
 
@@ -30,7 +34,7 @@ class Material:
 
 ---
 
-## 2. 多平台支持（platform 参数缺失）
+## 2. 多平台支持（platform 参数缺失）`[DOING]`
 
 **现状**：`_generate_article` 的 prompt 硬编码了小红书规范（"适合小红书平台的阅读习惯"）。
 
@@ -56,34 +60,7 @@ async def generate_content(
 
 ---
 
-## 3. 多账号人设支持（persona_config 缺失）
-
-**现状**：Writer persona 全局只有一个（`writer_config.yaml` 中的 `知识探索者`），无法支持多个不同领域、不同风格的账号。
-
-**建议**：
-- `generate_content()` 增加 `persona_config: dict = None` 参数
-- 若传入则覆盖全局 YAML 中的 persona，允许每次调用时切换人设
-- 每个"号"维护一个独立的 persona YAML 文件
-
-```python
-# 调用示例：健身号 vs 穿搭号
-await writer.generate_content(
-    theme="增肌饮食",
-    persona_config={
-        "name": "健身营养师小王",
-        "persona": "专注健身和运动营养的分享者",
-        "stance": {
-            "core_values": ["科学训练", "均衡饮食"],
-            "writing_style": ["数据支撑", "亲测分享"],
-            "expertise_areas": ["增肌", "减脂", "运动营养"]
-        }
-    }
-)
-```
-
----
-
-## 4. content_type 参数实际落地
+## 4. content_type 参数实际落地 `[PLAN]`
 
 **现状**：`generate_content()` 接收 `content_type` 参数（如 `"article"`），但该参数在 `_generate_article` 的 prompt 中完全未使用，相当于死参数。
 
@@ -99,7 +76,7 @@ await writer.generate_content(
 
 ---
 
-## 5. 热点/时间感知参数
+## 5. 热点/时间感知参数 `[PLAN]`
 
 **现状**：生成的内容与当前时间节点无关，缺乏"时效性"。
 
@@ -114,7 +91,7 @@ await writer.generate_content(
 
 ---
 
-## 6. 内容持久化（生成结果未保存）
+## 6. 内容持久化（生成结果未保存）`[PLAN]`
 
 **现状**：v2 删除了 v1 的 `_save_output()` 方法，成功生成的内容只打印不保存，重跑会丢失历史记录。
 
@@ -132,25 +109,61 @@ outputs/
 
 ---
 
-## 7. 真实发布接入（publisher 待实现）
+## 🟢 已完成
 
-**现状**：`publisher/rednote.py` 的 `_publish_to_api()` 是 mock，`draft_mode=True` 直接返回，无任何实际 API 调用。
+---
 
-**建议**：
-- 调研小红书开放平台 / 第三方发布 API
-- 实现真实的图文发布接口
-- 支持封面图自动生成或从素材库选取
+## 3. 多账号人设支持 `[DONE]`
+
+**实现方案**：`--author` 参数 + `config/authors/` 目录，每个 YAML 文件对应一个账号人设，通过 `_deep_merge` 覆盖 `writer_config.yaml` 中的 `writer` 字段。
+
+**已完成内容**：
+- `ConfigLoader.load_writer_config(author=)` + `_deep_merge()` + `list_authors()`
+- CLI：`--author`、`--list-authors`
+- 内置人设：`default`、`fitness`、`fashion`、`finance`、`career`、`anticonsumer`、`ai_observer`、`history_lens`
+
+```powershell
+python main.py generate --theme "增肌饮食计划" --author fitness
+python main.py --list-authors
+```
+
+---
+
+## 7. 真实发布接入 `[DONE]`
+
+**实现方案**：xhs-toolkit 作为 git submodule，通过 Selenium 浏览器自动化发帖，`publisher/rednote.py` 通过 MCP HTTP 调用 xhs-toolkit server（`localhost:8000`）。
+
+**已完成内容**：
+- `publisher/rednote.py` 真实调用 xhs-toolkit MCP server
+- xhs-toolkit 集成：Cookie 登录、图文上传、标题/内容填写、发布按钮点击
+- `--publish` 参数触发发布流程，未指定时仅生成不发布
+
+---
+
+## 8. 推荐作者矩阵（基于 LLM 知识优势）`[DONE]`
+
+**实现方案**：创建4个适合 LLM 独立创作（不依赖实时数据）的作者人设 YAML。
+
+| 文件 | 名称 | 定位 |
+|---|---|---|
+| `career.yaml` | 职场显微镜 | 用结构性视角解剖职场现象，不写鸡汤 |
+| `anticonsumer.yaml` | 消费行为研究所 | 行为经济学拆解消费陷阱，在种草平台反种草 |
+| `ai_observer.yaml` | AI祛魅研究员 | 给普通人讲清楚 AI 真正在改变什么 |
+| `history_lens.yaml` | 历史显微镜 | 用历史案例解读当下现象，跨时代类比 |
+
+**暂不建议类目**：体育评论（依赖实时数据）、娱乐八卦（风险高）、美妆测评（需真实体验）、投资理财（合规风险）
 
 ---
 
 ## 优先级排序
 
-| 优先级 | 任务 | 难度 | 价值 |
-|:---:|---|:---:|:---:|
-| P0 | 内容持久化（#6） | 低 | 高 |
-| P1 | 多账号人设（#3） | 中 | 高 |
-| P1 | content_type 落地（#4） | 低 | 中 |
-| P2 | 多平台支持（#2） | 中 | 中 |
-| P2 | 热点感知（#5） | 低 | 中 |
-| P3 | 素材输入增强（#1） | 高 | 高 |
-| P3 | 真实发布接入（#7） | 高 | 高 |
+| 优先级 | 任务 | 状态 | 难度 | 价值 |
+|:---:|---|:---:|:---:|:---:|
+| P0 | 多账号人设（#3） | `DONE` | 中 | 高 |
+| P0 | 推荐作者矩阵 yaml（#8） | `DONE` | 低 | 高 |
+| P0 | 真实发布接入（#7） | `DONE` | 高 | 高 |
+| P0 | 多平台支持（#2） | `DOING` | 中 | 中 |
+| P1 | 内容持久化（#6） | `PLAN` | 低 | 高 |
+| P1 | content_type 落地（#4） | `PLAN` | 低 | 中 |
+| P2 | 热点感知（#5） | `PLAN` | 低 | 中 |
+| P3 | 素材输入增强（#1） | `PLAN` | 高 | 高 |

@@ -7,9 +7,11 @@
 ### 核心功能
 - **多代理架构**: 写手代理 + 评审代理 + 同步控制器
 - **智能内容生成**: 基于主题和素材生成高质量内容
+- **多作者人设**: `--author` 一键切换不同领域账号风格（健身/穿搭/理财/自定义）
+- **多平台适配**: `--platform` 切换目标平台，自动注入平台写作规范和内容要求
 - **内容质量评估**: 多维度评分和反馈机制
-- **平台适配**: 专门优化小红书内容格式
 - **批量处理**: 支持批量生成和发布
+- **真实自动发布**: 通过 xhs-toolkit Selenium 自动发帖到小红书
 - **MCP工具集成**: 网络搜索和事实核查
 
 ### 技术架构
@@ -49,8 +51,15 @@ rnotegen_v2/
 ├── start_xhs_server.bat       # 一键启动 xhs-toolkit MCP server（Windows）
 ├── config/                    # 配置文件目录
 │   ├── .env                   # 环境变量（不入库）
-│   ├── writer_config.yaml     # 写手代理 + publisher 配置
-│   └── reviewer_config.yaml   # 评审代理配置
+│   ├── writer_config.yaml     # 写手代理基础配置（+ publisher 配置）
+│   ├── reviewer_config.yaml   # 评审代理配置
+│   ├── authors/               # 多作者人设目录（每个 YAML 对应一个账号）
+│   │   ├── default.yaml       # 默认：知识探索者
+│   │   ├── fitness.yaml       # 健身博主：健身营养师小林
+│   │   ├── fashion.yaml       # 穿搭博主：穿搭研究所所长
+│   │   └── finance.yaml       # 理财博主：理财小白进阶手册
+│   └── platforms/             # 平台配置目录（每个 YAML 对应一个发布平台）
+│       └── xiaohongshu.yaml   # 小红书：平台写作规范 + 内容要求
 ├── agents/                    # 代理程序目录
 │   ├── writer_agent.py        # 写手代理
 │   └── reviewer_agent.py      # 评审代理
@@ -204,17 +213,56 @@ Get-NetTCPConnection -LocalPort 8000 -ErrorAction SilentlyContinue
 
 ### 命令行接口
 
+#### 查看可用作者人设
+```powershell
+.\venv_rednote\Scripts\python main.py --list-authors
+# 输出:
+# 📋 可用作者人设 (config/authors/):
+#   --author default
+#   --author fashion
+#   --author finance
+#   --author fitness
+```
+
+#### 查看可用平台
+```powershell
+.\venv_rednote\Scripts\python main.py --list-platforms
+# 输出:
+# 📋 可用平台配置 (config/platforms/):
+#   --platform xiaohongshu
+```
+
 #### 生成单篇内容
 ```powershell
+# 默认作者（知识探索者）
 .\venv_rednote\Scripts\python main.py generate `
   --theme "人工智能在日常生活中的应用" `
   --requirements "写一篇适合小红书的科普文章，语言轻松有趣" `
   --materials "AI助手" "智能家居" "AI医疗应用"
+
+# 指定健身博主人设
+.\venv_rednote\Scripts\python main.py generate `
+  --theme "增肌饮食计划" `
+  --author fitness
+
+# 指定平台（默认已是 xiaohongshu，此处仅做示例）
+.\venv_rednote\Scripts\python main.py generate `
+  --theme "增肌饮食计划" `
+  --author fitness `
+  --platform xiaohongshu
+
+# 指定理财博主人设
+.\venv_rednote\Scripts\python main.py generate `
+  --theme "年终奖理财方案" `
+  --author finance
 ```
 
 #### 生成并发布（需先启动 MCP server）
 ```powershell
 .\venv_rednote\Scripts\python main.py generate --theme "极简主义生活" --publish
+
+# 用穿搭博主人设发布
+.\venv_rednote\Scripts\python main.py generate --theme "秋冬通勤穿搭" --author fashion --publish
 ```
 
 #### 批量生成内容
@@ -239,23 +287,129 @@ from main import ColumnistAgentCLI
 async def example():
     cli = ColumnistAgentCLI()
     
-    # 生成单篇内容
+    # 默认作者（知识探索者）
     result = await cli.generate_single_content(
         theme="Python编程入门",
         requirements="适合初学者的技术文章",
         materials=["基础语法", "实践项目", "学习资源"],
         publish=False
     )
-    
     print(f"生成结果: {result['status']}")
     print(f"标题: {result['article']['title']}")
     print(f"评分: {result['review']['score']}")
+
+    # 指定健身博主人设 + 小红书平台
+    result = await cli.generate_single_content(
+        theme="增肌饮食计划",
+        author="fitness",
+        platform="xiaohongshu",
+        publish=False
+    )
+    print(f"健身博主: {result['article']['title']}")
 
 # 运行示例
 asyncio.run(example())
 ```
 
-## 🔧 配置说明
+## 🌐 多平台系统
+
+通过 `--platform` 参数指定目标平台，系统自动注入平台写作规范（追加到系统 prompt 末尾）和平台专属内容要求（替换 `_generate_article` 中的硬编码列表）。默认平台为 `xiaohongshu`。
+
+### 已内置平台
+
+| 参数值 | 平台名称 | 写作重点 |
+|---|---|---|
+| `xiaohongshu`（默认）| 小红书 | 移动端短段落、种草第一人称、互动结尾、5-8个话题标签 |
+
+### 新增自定义平台
+
+在 `config/platforms/` 新建 YAML 文件，包含两个字段：
+
+```yaml
+# config/platforms/weixin.yaml
+name: "微信公众号"
+description: "订阅号长图文内容"
+
+platform_prompt: |
+  ---
+  你当前为【微信公众号】平台进行创作，请遵循以下规范：
+  - 读者通过订阅获取内容，期待有深度的分析和见解
+  - 段落可稍长（4-8句），逻辑递进清晰
+  - 标题正式，可带副标题，字数不超过30字
+  - 结尾引导关注和转发，而非评论互动
+
+content_requirements:
+  - "字数1500-3000字，适合深度阅读"
+  - "标题清晰有力，可添加副标题补充说明"
+  - "使用小标题（## 格式）划分章节"
+  - "逻辑严密，有数据和案例支撑"
+  - "结尾引导读者关注公众号或转发分享"
+  - "可不加话题标签"
+```
+
+创建后立即可用：
+```powershell
+.\venv_rednote\Scripts\python main.py generate --theme "AI时代的职场技能" --platform weixin
+```
+
+### 平台与作者组合
+
+平台规范追加在作者人设之后，两者叠加生效：
+```powershell
+# 健身博主 × 小红书：科学健身内容 + 小红书种草风格
+.\venv_rednote\Scripts\python main.py generate `
+  --theme "增肌饮食计划" --author fitness --platform xiaohongshu
+```
+
+---
+
+## 👤 多作者人设系统
+
+通过 `--author` 参数切换不同账号的写作风格和专业领域，每个作者对应 `config/authors/` 下的一个 YAML 文件。
+
+### 已内置作者
+
+| 参数值 | 名称 | 定位 | 适用主题 |
+|---|---|---|---|
+| `default`（默认）| 知识探索者 | 独立思考的专栏作家 | 社会现象、商业、科技、文化 |
+| `fitness` | 健身营养师小林 | 科学健身和运动营养博主 | 增肌、减脂、健身餐、训练计划 |
+| `fashion` | 穿搭研究所所长 | 高性价比穿搭分享博主 | 季节穿搭、通勤穿搭、种草 |
+| `finance` | 理财小白进阶手册 | 个人理财规划博主 | 基金、保险、储蓄、财务规划 |
+
+### 新增自定义作者
+
+在 `config/authors/` 新建 YAML 文件，只需填写要**覆盖**的字段（其余继承 `writer_config.yaml`）：
+
+```yaml
+# config/authors/food.yaml
+name: "美食探店小能手"
+persona: "专注探店和家常菜的美食博主"
+
+stance:
+  core_values:
+    - "真实体验，不收费安利"
+    - "人均消费必须标清楚"
+  writing_style:
+    - "口语轻松，带图带价格"
+    - "踩坑经历照实说"
+  expertise_areas:
+    - "中餐探店"
+    - "家常菜做法"
+    - "性价比外卖推荐"
+
+content_preferences:
+  tone: "真实种草，不夸大"
+  structure: "进店→点单→口味→性价比→推荐人群"
+```
+
+创建后立即可用：
+```powershell
+.\venv_rednote\Scripts\python main.py generate --theme "北京探店碳水天花板" --author food
+```
+
+---
+
+## �🔧 配置说明
 
 ### 写手代理配置 (writer_config.yaml)
 
@@ -401,6 +555,16 @@ LLM 生成文章 → 评审打分（默认阈值 7.0）
 - MCP工具调用成功率
 
 ## 🧪 测试和示例
+
+### 平台功能验证
+```powershell
+# 列出所有平台
+.\venv_rednote\Scripts\python main.py --list-platforms
+
+# 用小红书平台生成（验证平台 prompt 注入）
+.\venv_rednote\Scripts\python main.py generate --theme "测试主题" --platform xiaohongshu
+```
+
 
 ### 运行示例
 ```bash

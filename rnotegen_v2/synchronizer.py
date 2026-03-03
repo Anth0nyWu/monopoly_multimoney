@@ -42,12 +42,14 @@ class ContentSynchronizer:
     """Main controller for content generation and review workflow."""
     
     def __init__(self, writer_config: Dict[str, Any], reviewer_config: Dict[str, Any], 
-                 openai_config: Dict[str, str], mcp_server_url: str = "http://localhost:5000"):
+                 openai_config: Dict[str, str], mcp_server_url: str = "http://localhost:5000",
+                 platform_config: Dict[str, Any] = None):
         """Initialize the synchronizer with agent configurations."""
         self.writer_config = writer_config
         self.reviewer_config = reviewer_config
         self.openai_config = openai_config
         self.mcp_server_url = mcp_server_url
+        self.platform_config = platform_config or {}
         
         # Initialize agents
         research_cfg = writer_config.get("writer", {}).get("research", {})
@@ -55,7 +57,7 @@ class ContentSynchronizer:
             "server_url": mcp_server_url,
             "enabled": research_cfg.get("enabled", True)
         }
-        self.writer_agent = WriterAgent(writer_config, openai_config, mcp_config)
+        self.writer_agent = WriterAgent(writer_config, openai_config, mcp_config, self.platform_config)
         self.reviewer_agent = ReviewerAgent(reviewer_config, openai_config)
         
         # Configuration parameters

@@ -14,6 +14,8 @@ class ConfigLoader:
     
     def __init__(self, config_dir: str = "config"):
         self.config_dir = Path(config_dir)
+        self.authors_dir = self.config_dir / "authors"
+        self.platforms_dir = self.config_dir / "platforms"
         
         # Load environment variables
         env_file = self.config_dir / ".env"
@@ -24,6 +26,29 @@ class ConfigLoader:
         self.writer_config = self._load_yaml_config("writer_config.yaml")
         self.reviewer_config = self._load_yaml_config("reviewer_config.yaml")
         self.env_config = dict(os.environ)
+
+    @staticmethod
+    def _deep_merge(base: dict, override: dict) -> dict:
+        """Recursively merge override into base, returning a new dict."""
+        result = base.copy()
+        for key, value in override.items():
+            if key in result and isinstance(result[key], dict) and isinstance(value, dict):
+                result[key] = ConfigLoader._deep_merge(result[key], value)
+            else:
+                result[key] = value
+        return result
+
+    def list_authors(self):
+        """Return available author names (YAML filenames without extension)."""
+        if not self.authors_dir.exists():
+            return []
+        return sorted(p.stem for p in self.authors_dir.glob("*.yaml"))
+
+    def list_platforms(self):
+        """Return available platform names (YAML filenames without extension)."""
+        if not self.platforms_dir.exists():
+            return []
+        return sorted(p.stem for p in self.platforms_dir.glob("*.yaml"))
     
     def _load_yaml_config(self, filename: str) -> Dict[str, Any]:
         """Load YAML configuration file."""
@@ -71,8 +96,36 @@ class ConfigLoader:
         }
 
     # --- Aliases used by main.py ---
-    def load_writer_config(self) -> Dict[str, Any]:
-        return self.writer_config
+    def load_writer_config(self, author: str = None) -> Dict[str, Any]:
+        """Load writer config, optionally merging an author persona override."""
+        base = self.writer_config
+        if not author or author == "default":
+            return base
+
+        author_file = self.authors_dir / f"{author}.yaml"
+        if not author_file.exists():
+            available = self.list_authors()
+            raise FileNotFoundError(
+                f"Author '{author}' not found. Available: {available}"
+            )
+
+        with open(author_file, 'r', encoding='utf-8') as f:
+            author_overrides = yaml.safe_load(f)
+
+        # Merge author overrides into the writer section
+        merged_writer = self._deep_merge(base["writer"], author_overrides)
+        return {**base, "writer": merged_writer}
+
+    def load_platform_config(self, platform: str = "xiaohongshu") -> Dict[str, Any]:
+        """Load platform config from config/platforms/{platform}.yaml."""
+        platform_file = self.platforms_dir / f"{platform}.yaml"
+        if not platform_file.exists():
+            available = self.list_platforms()
+            raise FileNotFoundError(
+                f"Platform '{platform}' not found. Available: {available}"
+            )
+        with open(platform_file, 'r', encoding='utf-8') as f:
+            return yaml.safe_load(f)
 
     def load_reviewer_config(self) -> Dict[str, Any]:
         return self.reviewer_config
